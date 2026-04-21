@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>從聊天室到洞察報告：手機 Gemini 實作網路語意分析</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <style>
+        /* 1. THE SETUP */
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #f3f4f6; /* Light background for the body */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 40px;
+            margin: 0;
+            min-height: 100vh;
+            padding: 40px 20px;
+            font-family: 'Noto Sans TC', 'Urbanist', sans-serif;
+        }
+
+        .slide-container {
+            align-items: center;
+            background-color: #ffffff; /* White for slides */
+            background-image: radial-gradient(circle at top right, rgba(124, 58, 237, 0.05), transparent 40%),
+                              radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.05), transparent 40%);
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+            display: flex;
+            flex-direction: column;
+            height: 720px; /* Fixed height for standard 16:9 ratio */
+            justify-content: flex-start; /* 改為 flex-start 避免標題被往上推擠消失 */
+            overflow: hidden;
+            padding: 60px;
+            position: relative;
+            width: 100%;
+            max-width: 1280px; /* Max width */
+        }
+
+        .slide-container > * {
+            position: relative;
+            z-index: 1;
+        }
+
+        /* 2. CONSISTENT TYPOGRAPHY */
+        .slide-container h1,
+        .slide-container h2,
+        .slide-container h3 {
+            color: #1f2937; /* Dark gray */
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .slide-container h1 span,
+        .slide-container h2 span,
+        .slide-container .accent {
+            color: #7c3aed; /* Vibrant Purple Accent */
+        }
+        
+        .slide-container .accent-purple {
+            color: #a855f7;
+        }
+
+        .slide-container p,
+        .slide-container li,
+        .slide-container .subtitle,
+        .slide-container .number-label,
+        .slide-container .legend li,
+        .slide-container .chart-summary,
+        .slide-container .bar .label,
+        .slide-container .alternating-text-tile p,
+        .slide-container .bleed-text-side p {
+            color: #4b5563; /* Medium gray */
+            font-family: 'Noto Sans TC', sans-serif;
+            font-weight: 400;
+        }
+
+        /* Consistent Font Sizes */
+        .slide-container h1 {
+            font-size: 64px;
+            line-height: 1.2;
+            letter-spacing: 2px;
+        }
+
+        .slide-container .slide-title {
+            font-size: 46px;
+            font-weight: 700;
+            margin-bottom: 40px;
+            text-align: left;
+            width: 100%;
+        }
+
+        .slide-container h3 {
+            font-size: 28px;
+            margin-bottom: 15px;
+            color: #1f2937;
+        }
+
+        /* Unified body text size */
+        .slide-container p,
+        .slide-container li,
+        .slide-container .subtitle,
+        .slide-container .legend li,
+        .slide-container .chart-summary,
+        .slide-container .bar .label,
+        .slide-container .alternating-text-tile p,
+        .slide-container .bleed-text-side p {
+            font-size: 20px;
+            line-height: 1.6;
+            margin: 0;
+        }
+
+        .slide-container p {
+            margin-bottom: 15px;
+        }
+
+        .slide-container .subtitle {
+            font-size: 24px;
+            color: #6b7280;
+            margin: 20px auto 0;
+            max-width: 900px;
+        }
+
+        .slide-container .content-area {
+            align-items: center;
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1;
+            justify-content: center;
+            width: 100%;
+        }
+
+        /* 3. LAYOUT DEFINITIONS */
+        .title-layout {
+            align-items: center;
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1; /* 佔滿剩餘空間以維持首頁垂直置中 */
+            justify-content: center;
+            text-align: center;
+            width: 100%;
+        }
+
+        .two-column {
+            align-items: flex-start;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 50px;
+            width: 100%;
+        }
+
+        .two-column.tiled {
+            align-items: stretch;
+        }
+
+        .two-column.tiled > div {
+            background-color: #f9fafb;
+            border-radius: 16px;
+            border: 1px solid #e5e7eb;
+            padding: 40px;
+            text-align: left;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .two-column.tiled h3 {
+            color: #7c3aed;
+            border-bottom: 1px solid #e5e7eb;
+            padding-bottom: 15px;
+            margin-bottom: 25px;
+        }
+
+        .two-column ul {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        .two-column li {
+            margin-bottom: 20px;
+            padding-left: 30px;
+            position: relative;
+        }
+        
+        .two-column li::before {
+            content: '▹';
+            color: #7c3aed;
+            position: absolute;
+            left: 0;
+            top: 0;
+            font-size: 24px;
+            line-height: 1.4;
+        }
+
+        .image-wrapper {
+            border-radius: 16px;
+            height: 400px;
+            max-width: 100%;
+            overflow: hidden;
+            width: 100%;
+            border: 1px solid #e5e7eb;
+        }
+
+        .image-wrapper img {
+            height: 100%;
+            max-width: 100%;
+            object-fit: cover;
+            width: 100%;
+        }
+
+        .two-column .image-wrapper img {
+            object-fit: cover;
+        }
+
+        .tiled-content {
+            align-items: stretch;
+            display: flex;
+            gap: 40px;
+            justify-content: center;
+            width: 100%;
+        }
+
+        .tile {
+            align-items: center;
+            background-color: #f9fafb;
+            border-radius: 16px;
+            border: 1px solid #e5e7eb;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            justify-content: flex-start;
+            padding: 40px 30px;
+            text-align: center;
+            transition: transform 0.3s ease;
+        }
+
+        .tile .icon {
+            color: #7c3aed;
+            font-size: 54px;
+            margin-bottom: 25px;
+            background: rgba(124, 58, 237, 0.1);
+            width: 100px;
+            height: 100px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+        }
+
+        .image-tile {
+            background-color: #f9fafb;
+            border-radius: 16px;
+            border: 1px solid #e5e7eb;
+            padding: 20px;
+            flex: 1;
+            text-align: center;
+        }
+
+        .image-tile .image-wrapper {
+            border-radius: 12px;
+            height: 200px;
+            margin-bottom: 25px;
+            border: none;
+        }
+        
+        .image-tile h3 {
+            font-size: 24px;
+            color: #7c3aed;
+            margin-bottom: 10px;
+        }
+
+        /* Rounded Image Layout */
+        .rounded-image-layout {
+            align-items: center;
+        }
+        
+        .rounded-image-layout .image-wrapper {
+            border-radius: 50%;
+            flex-shrink: 0;
+            height: 400px;
+            width: 400px;
+            max-width: 400px;
+            margin: 0 auto;
+            border: 4px solid rgba(124, 58, 237, 0.2);
+        }
+
+        /* Section Title */
+        .section-title-layout {
+            align-items: center;
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1; /* 佔滿剩餘空間以維持垂直置中 */
+            height: 100%;
+            justify-content: center;
+            text-align: center;
+            width: 100%;
+        }
+
+        .section-title-layout h2 {
+            font-size: 72px;
+            margin-bottom: 20px;
+            letter-spacing: 2px;
+        }
+
+        .section-title-layout p {
+            font-size: 26px;
+            margin: 0 auto;
+            max-width: 800px;
+            color: #7c3aed;
+        }
+
+        .section-title-layout hr {
+            background-color: #7c3aed;
+            border: none;
+            height: 6px;
+            margin: 40px auto;
+            width: 120px;
+            border-radius: 3px;
+        }
+
+        /* Quote Layout */
+        .quote-layout {
+            margin: 0 auto;
+            text-align: center;
+            width: 85%;
+        }
+
+        .quote-layout blockquote {
+            color: #1f2937;
+            font-size: 48px;
+            font-weight: 500;
+            line-height: 1.5;
+            margin: 0 0 40px 0;
+            padding: 0 60px;
+            position: relative;
+        }
+
+        .quote-layout blockquote::before,
+        .quote-layout blockquote::after {
+            color: rgba(124, 58, 237, 0.2);
+            content: '"';
+            font-size: 120px;
+            line-height: 0;
+            position: absolute;
+            font-family: Georgia, serif;
+        }
+
+        .quote-layout blockquote::before {
+            left: -20px;
+            top: 40px;
+        }
+
+        .quote-layout blockquote::after {
+            bottom: 0px;
+            right: -20px;
+        }
+
+        .quote-layout cite {
+            color: #7c3aed;
+            font-size: 24px;
+            font-style: normal;
+            font-weight: 700;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+
+        /* Q&A Layout */
+        .qa-layout {
+            align-items: center;
+            align-self: center;
+            display: flex;
+            flex-direction: column;
+            flex-grow: 1; /* 佔滿剩餘空間以維持垂直置中 */
+            justify-content: center;
+            margin: 0 auto;
+            text-align: center;
+            width: 100%;
+        }
+
+        .qa-layout h2 {
+            font-size: 96px;
+            margin-bottom: 30px;
+            color: #7c3aed;
+        }
+
+        .qa-layout p {
+            font-size: 32px;
+            color: #1f2937;
+        }
+
+        /* Bleed_Image_Right layout */
+        .slide-container.bleed-image-layout {
+            align-items: start;
+            display: grid;
+            gap: 60px;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            padding: 0;
+        }
+
+        .slide-container.bleed-image-layout > .content-container {
+            padding: 80px 0 80px 80px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            height: 100%;
+        }
+
+        .slide-container.bleed-image-layout > .image-container {
+            height: 100%;
+            overflow: hidden;
+            width: 100%;
+        }
+
+        .slide-container.bleed-image-layout img.bleed-image-side {
+            display: block;
+            height: 720px;
+            object-fit: cover;
+            object-position: center left;
+            width: 100%;
+        }
+
+        /* Chart Styling */
+        .chart-container {
+            display: flex;
+            flex-direction: column;
+            gap: 25px;
+            width: 100%;
+            background: #f9fafb;
+            padding: 40px;
+            border-radius: 16px;
+            border: 1px solid #e5e7eb;
+        }
+
+        .bar {
+            align-items: center;
+            display: flex;
+            gap: 30px;
+        }
+
+        .bar .label {
+            color: #1f2937;
+            flex: 0 0 150px;
+            font-weight: 700;
+            font-size: 22px;
+            text-align: right;
+        }
+
+        .bar .bar-inner {
+            background-color: #e5e7eb;
+            border-radius: 8px;
+            flex-grow: 1;
+            height: 50px;
+            overflow: hidden;
+        }
+
+        .bar .bar-fill {
+            align-items: center;
+            border-radius: 8px;
+            color: #ffffff;
+            display: flex;
+            font-size: 20px;
+            font-weight: 700;
+            height: 100%;
+            justify-content: flex-end;
+            padding-right: 20px;
+        }
+
+        .doughnut-chart-container {
+            align-items: center;
+            display: flex;
+            gap: 100px;
+            justify-content: center;
+            width: 100%;
+        }
+
+        .doughnut-chart {
+            border-radius: 50%;
+            height: 400px;
+            width: 400px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+        }
+
+        .legend {
+            display: flex;
+            flex-direction: column;
+            gap: 25px;
+            list-style: none;
+            margin: 0;
+            padding: 0;
+        }
+
+        .legend li {
+            align-items: center;
+            color: #1f2937;
+            display: flex;
+            font-size: 24px;
+            font-weight: 500;
+        }
+
+        .legend .color-box {
+            border-radius: 6px;
+            height: 28px;
+            margin-right: 20px;
+            width: 28px;
+        }
+
+        .chart-summary {
+            font-style: italic;
+            margin-top: 30px;
+            max-width: 90%;
+            text-align: center;
+            color: #6b7280;
+        }
+
+        /* 響應式調整：讓投影片在較小螢幕縮放，避免破版 */
+        @media (max-width: 1300px) {
+            .slide-container {
+                height: auto;
+                min-height: 600px;
+                aspect-ratio: auto; /* 移除嚴格長寬比，防止高度擠壓 */
+                padding: 40px;
+            }
+            .slide-container h1 { font-size: 40px; }
+            .slide-container .slide-title { font-size: 32px; margin-bottom: 20px; }
+            .slide-container p, 
+            .slide-container li, 
+            .slide-container .subtitle, 
+            .slide-container .chart-summary { 
+                font-size: 16px; 
+            }
+            .slide-container.bleed-image-layout > .content-container { padding: 40px 0 40px 40px; }
+            .slide-container.bleed-image-layout img.bleed-image-side { height: 100%; min-height: 400px; }
+            .two-column { gap: 20px; }
+            .tiled-content { gap: 20px; }
+            .tile { padding: 20px; }
+            .tile .icon { width: 60px; height: 60px; font-size: 30px; margin-bottom: 10px; }
+            .tile h3 { font-size: 20px; }
+            .image-tile .image-wrapper { height: 150px; }
+            .image-wrapper { height: 250px; }
+            .rounded-image-layout .image-wrapper { height: 250px; width: 250px; border-width: 2px; }
+            .doughnut-chart { height: 250px; width: 250px; }
+            .doughnut-chart-container { gap: 40px; }
+        }
+    </style>
+</head>
+<body>
+
+<!-- Slide 1: Title_Slide -->
+<div class="slide-container" id="slide1">
+    <div class="title-layout">
+        <h1>從聊天室到<span>洞察報告</span></h1>
+        <p class="subtitle" style="font-size: 32px; color: #7c3aed; margin-top: 30px;">用手機 Gemini 實作網路語意分析 (2小時速成班)</p>
+        <p class="subtitle" style="margin-top: 20px;">捨棄複雜程式，用 AI 解鎖對話背後的商業價值</p>
+    </div>
+</div>
+
+<!-- Slide 2: Bleed_Image_Right -->
+<div class="slide-container bleed-image-layout" id="slide2">
+    <div class="content-container">
+        <h2 class="slide-title">為何需要<span>語意分析</span>？</h2>
+        <div class="content-area" style="align-items: flex-start;">
+            <div class="bleed-text-side">
+                <p style="font-size: 24px; margin-bottom: 30px; color:#1f2937; font-weight:500;">真實世界的數據，往往隱藏在非結構化的文字中。</p>
+                <p>透過語意分析，我們能將海量的「留言、對話、評論」，轉化為機器能理解的數據（情緒、意圖、關鍵字）。</p>
+                <p>這不僅能幫助我們掌握輿情趨勢，更能精準挖掘出消費者或目標群體未說出口的「真實痛點」。</p>
+            </div>
+        </div>
+    </div>
+    <div class="image-container">
+        <img class="bleed-image-side" src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?ixlib=rb-4.0.3&auto=format&fit=crop&w=1000&q=80" alt="">
+    </div>
+</div>
+
+<!-- Slide 3: Tiled_Text_With_Icons -->
+<div class="slide-container" id="slide3">
+    <h2 class="slide-title">核心商業<span>應用情境</span></h2>
+    <div class="content-area">
+        <div class="tiled-content">
+            <div class="tile">
+                <div class="icon"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                <h3>公關危機監測</h3>
+                <p>透過 Social Listening 提早發現網路上「負面情緒」飆升的異狀，在危機擴大前迅速反應與處理。</p>
+            </div>
+            <div class="tile">
+                <div class="icon"><i class="fa-solid fa-chart-line"></i></div>
+                <h3>輿情與風向預測</h3>
+                <p>分析特定論壇或社群平台上的討論熱詞，預測政治、社會或流行議題的風向發展與傳播力。</p>
+            </div>
+            <div class="tile">
+                <div class="icon"><i class="fa-solid fa-users-viewfinder"></i></div>
+                <h3>消費者洞察</h3>
+                <p>分析地圖評論或電商評價，找出顧客最常抱怨的隱藏痛點，優化產品服務體驗。</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 4: Image_Right_Text_Left -->
+<div class="slide-container" id="slide4">
+    <h2 class="slide-title">數據從哪裡來？認識<span>網路爬蟲</span></h2>
+    <div class="content-area">
+        <div class="two-column">
+            <div style="display: flex; flex-direction: column; justify-content: center;">
+                <ul>
+                    <li><strong style="color: #1f2937; font-size: 24px;">主要數據金礦：</strong> 論壇 (Dcard, PTT)、社群平台 (IG, Threads)、新聞留言與電商評價。</li>
+                    <li><strong style="color: #1f2937; font-size: 24px;">爬蟲白話文：</strong> 就像一個「自動化數位工讀生」，依照你設定的規則，將網頁上的文字、時間、作者複製到表格中。</li>
+                    <li><strong style="color: #1f2937; font-size: 24px;">免寫程式方案：</strong> 本課程我們將使用手邊現成的「Line 聊天紀錄」，作為私有領域的爬蟲實驗資料！</li>
+                </ul>
+            </div>
+            <div>
+                <div class="image-wrapper">
+                    <img src="https://images.unsplash.com/photo-1504868584819-f8e8b4b6d7e3?ixlib=rb-4.0.3&auto=format&fit=crop&w=1000&q=80" alt="">
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 5: Two_Column_Tiled_Text -->
+<div class="slide-container" id="slide5">
+    <h2 class="slide-title">實作準備：匯出 <span>Line 聊天紀錄</span></h2>
+    <div class="content-area">
+        <div class="two-column tiled">
+            <div>
+                <h3><i class="fa-solid fa-file-export" style="margin-right: 15px;"></i>步驟一：輕鬆匯出</h3>
+                <p style="margin-bottom: 20px;">挑選一個活躍的群組（分組報告、社團或家庭群），以確保分析結果具備多樣性與趣味性。</p>
+                <p><strong>手機操作路徑：</strong><br>進入群組右上角選單 ➔ 其他設定 ➔ 傳送聊天紀錄 ➔ 儲存為 .txt 純文字檔至手機中。</p>
+            </div>
+            <div>
+                <h3><i class="fa-solid fa-magnifying-glass-chart" style="margin-right: 15px;"></i>步驟二：觀察「髒」數據</h3>
+                <p style="margin-bottom: 20px;">打開您剛剛匯出的文字檔，您會發現裡面充滿了時間戳記 (14:05) 以及系統訊息 (XXX 收回了訊息)。</p>
+                <p>這就是真實世界數據的樣貌。未經處理的數據稱為「髒數據 (Dirty Data)」，需要靠 AI 幫忙清洗過濾。</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 6: Section_Title -->
+<div class="slide-container" id="slide6">
+    <div class="section-title-layout">
+        <hr>
+        <h2 style="font-size: 80px;">核心實作階段</h2>
+        <p>手機版 Gemini 語意分析大挑戰</p>
+    </div>
+</div>
+
+<!-- Slide 7: Tiled_Images -->
+<div class="slide-container" id="slide7">
+    <h2 class="slide-title">與 AI 對話：<span>Prompt 闖關任務</span></h2>
+    <div class="content-area">
+        <div class="tiled-content">
+            <div class="image-tile">
+                <div class="image-wrapper"><img src="https://images.unsplash.com/photo-1586281380349-632531db7ed4?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80" alt="[Image of Data Cleaning]"></div>
+                <h3>任務一：資料清理</h3>
+                <p>「這是一段 Line 紀錄，請幫我移除所有的時間戳記與系統訊息，只保留人名與發言內容。」</p>
+            </div>
+            <div class="image-tile">
+                <div class="image-wrapper"><img src="https://images.unsplash.com/photo-1555949963-ff9fe0c870eb?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80" alt=""></div>
+                <h3>任務二：關鍵字萃取</h3>
+                <p>「請根據這段對話，抓出最常被提及的 10 個名詞，並計算它們出現的頻率。」</p>
+            </div>
+            <div class="image-tile">
+                <div class="image-wrapper"><img src="https://images.unsplash.com/photo-1620712943543-bcc4688e7485?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80" alt=""></div>
+                <h3>任務三：情感分析</h3>
+                <p>「請分析這段對話的整體情緒氛圍是正向、負向還是中立？並舉出 3 句最具代表性的發言。」</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 8: Quote -->
+<div class="slide-container" id="slide8">
+    <div class="content-area">
+        <div class="quote-layout">
+            <blockquote>精準的 Prompt，是把未經處理的髒數據，變為黃金洞察的唯一鑰匙。</blockquote>
+            <cite>Data Analysis Principle</cite>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 9: Rounded_Image_and_Text -->
+<div class="slide-container" id="slide9">
+    <h2 class="slide-title">成果展現：<span>Vibe Coding</span> 視覺化</h2>
+    <div class="content-area">
+        <div class="two-column rounded-image-layout">
+            <div>
+                <div class="image-wrapper"><img src="https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?ixlib=rb-4.0.3&auto=format&fit=crop&w=1000&q=80" alt="[Image of Smartphone Dashboard]"></div>
+            </div>
+            <div style="display: flex; flex-direction: column; justify-content: center; gap: 20px;">
+                <h3 style="font-size: 36px; color: #7c3aed;">告別複雜軟體，一鏡到底</h3>
+                <p>我們不需要切換到 Google 試算表。透過 Vibe Coding 的概念，直接用語感（Vibe）引導 Gemini 在對話框內產出視覺化報表。</p>
+                <p>您可以要求它用 Emoji (🟩/🟥) 繪製直觀的長條圖，或是請它扮演分析師，直接輸出結構化的「高階主管摘要 (Executive Summary)」。</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Slide 10: Doughnut_Chart_For_Proportions -->
+<div class="slide-container" id="slide10">
+    <h2 class="slide-title">群組<span>情緒分析</span> (Vibe Coding 繪圖範例)</h2>
+    <div class="content-area">
+        <div class="chart-container">
+            <div class="doughnut-chart-container">
+                <!-- Data: Positive 40%, Neutral 40%, Negative 20% -->
+                <div class="doughnut-chart" style="background: conic-gradient(#10b981 0% 40%, #9ca3af 40% 80%, #ef4444 80% 100%);"></div>
+                <ul class="legend">
+                    <li><div class="color-box" style="background-color: #10b981;"></div>正向情緒 (40%)</li>
+                    <li><div class="color-box" style="background-color: #9ca3af;"></div>中立情緒 (40%)</li>
+                    <li><div class="color-box" style="background-color: #ef4444;"></div>負向情緒 (20%)</li>
+                </ul>
+            </div>
+        </div>
+        <p class="chart-summary">透過下達指令：「請用分析出的情緒比例，幫我畫一個商業風格的圓餅圖」，Gemini 即可在背景執行 Python 代碼，瞬間將對話氛圍量化，協助我們掌握群組真實動態。</p>
+    </div>
+</div>
+
+<!-- Slide 11: Bar_Chart_For_Comparisons -->
+<div class="slide-container" id="slide11">
+    <h2 class="slide-title">熱門討論<span>關鍵字</span> (Vibe Coding 繪圖範例)</h2>
+    <div class="content-area">
+        <div class="chart-container">
+            <div class="bar">
+                <div class="label">期末報告</div>
+                <div class="bar-inner"><div class="bar-fill" style="width: 100%; background: linear-gradient(90deg, rgba(124, 58, 237, 0.7), #7c3aed);">15 次</div></div>
+            </div>
+            <div class="bar">
+                <div class="label">考試重點</div>
+                <div class="bar-inner"><div class="bar-fill" style="width: 80%; background: linear-gradient(90deg, rgba(59, 130, 246, 0.7), #3b82f6);">12 次</div></div>
+            </div>
+            <div class="bar">
+                <div class="label">教授評分</div>
+                <div class="bar-inner"><div class="bar-fill" style="width: 53%; background: linear-gradient(90deg, rgba(245, 158, 11, 0.7), #f59e0b);">8 次</div></div>
+            </div>
+            <div class="bar">
+                <div class="label">期末聚餐</div>
+                <div class="bar-inner"><div class="bar-fill" style="width: 33%; background: linear-gradient(90deg, rgba(16, 185, 129, 0.7), #10b981);">5 次</div></div>
+            </div>
+        </div>
+        <p class="chart-summary">指令：「用前 4 大關鍵字次數，畫一個漸層色的橫向長條圖」。這能幫助我們迅速找出群組成員最關注的核心議題，進而針對痛點進行溝通與管理。</p>
+    </div>
+</div>
+
+<!-- Slide 12: Q&A -->
+<div class="slide-container" id="slide12">
+    <div class="qa-layout">
+        <h2 style="font-size: 80px;">Ready to Analyze?</h2>
+        <p style="color: #7c3aed; font-weight: bold;">拿出手機，打開 Line，我們開始吧！</p>
+    </div>
+</div>
+
+</body>
+</html>
